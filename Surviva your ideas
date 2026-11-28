@@ -1,0 +1,2807 @@
+-- SCRIPT HUB V1.5 | WINDUI
+-- ECLIPSE OBSIDIAN EDITION
+-- SURVIVE YOUR IDEAS
+
+local P = game:GetService("Players")
+local TS = game:GetService("TweenService")
+local RS = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local HS = game:GetService("HttpService")
+local GS = game:GetService("GuiService")
+
+local me = P.LocalPlayer
+if not me then return end
+local pg = me:WaitForChild("PlayerGui",15)
+if not pg then return end
+local env = getgenv and getgenv() or _G
+
+if type(env.SH_SYI_Cleanup) == "function" then
+    pcall(env.SH_SYI_Cleanup)
+end
+
+for _,obj in ipairs(pg:GetChildren()) do
+    if obj.Name:match("^SH_SYI") then
+        obj:Destroy()
+    end
+end
+
+local C = {
+    Black = Color3.fromRGB(12,13,19),
+    Panel = Color3.fromRGB(17,18,26),
+    Card = Color3.fromRGB(25,27,38),
+    Edge = Color3.fromRGB(43,45,61),
+    Purple = Color3.fromRGB(193,170,255),
+    White = Color3.fromRGB(245,245,255),
+    Gray = Color3.fromRGB(148,153,175),
+    Green = Color3.fromRGB(110,232,168),
+    Red = Color3.fromRGB(255,83,111),
+    Blue = Color3.fromRGB(91,158,255),
+    Gold = Color3.fromRGB(243,203,120)
+}
+
+local cfg = {
+    EmergencyTP = false,
+    AutoEscape = false,
+    AntiReturn = true,
+    AntiKnockback = false,
+    HealthAlert = true,
+    DisasterAlert = true,
+    Speed = false,
+    SpeedValue = 30,
+    Fly = false,
+    FlySpeed = 45,
+    Jump = false,
+    Noclip = false,
+    PlayerESP = false,
+    MonsterESP = false,
+    DisasterESP = false,
+    HealthESP = true,
+    Distance = true,
+    AutoWord = false,
+    AutoSave = true,
+    Theme = "Purple"
+}
+
+local running = true
+local connections = {}
+local markers = {}
+local hazards = {}
+local errors = {}
+
+local FILE = "SH_SYI_V14.json"
+
+local storage =
+    type(readfile) == "function"
+    and type(writefile) == "function"
+
+if storage then
+    pcall(function()
+        local data = HS:JSONDecode(readfile(FILE))
+
+        for k,v in pairs(cfg) do
+            if type(data[k]) == type(v) then
+                cfg[k] = data[k]
+            end
+        end
+    end)
+end
+
+cfg.AutoWord = false
+cfg.EmergencyTP = false
+
+cfg.SpeedValue = math.clamp(cfg.SpeedValue,16,80)
+cfg.FlySpeed = math.clamp(cfg.FlySpeed,20,100)
+
+local accent = C[cfg.Theme] or C.Purple
+
+local function save(force)
+    if storage and (cfg.AutoSave or force) then
+        pcall(function()
+            writefile(FILE,HS:JSONEncode(cfg))
+        end)
+    end
+end
+
+local function connect(signal,fn)
+    local c = signal:Connect(fn)
+    table.insert(connections,c)
+    return c
+end
+
+local function safe(name,fn,...)
+    local ok,result = pcall(fn,...)
+
+    if not ok and errors[name] ~= tostring(result) then
+        errors[name] = tostring(result)
+        warn("[SH "..name.."]",result)
+    end
+
+    return ok,result
+end
+
+local function new(class,parent,props)
+    local o = Instance.new(class)
+
+    for k,v in pairs(props or {}) do
+        o[k] = v
+    end
+
+    o.Parent = parent
+    return o
+end
+
+local function round(o,r)
+    return new("UICorner",o,{
+        CornerRadius = UDim.new(0,r)
+    })
+end
+
+local function stroke(o,color,width)
+    return new("UIStroke",o,{
+        Color = color or C.Edge,
+        Thickness = width or 1,
+        Transparency = .25
+    })
+end
+
+local function tween(o,d,props)
+    local t = TS:Create(
+        o,
+        TweenInfo.new(
+            d,
+            Enum.EasingStyle.Quint,
+            Enum.EasingDirection.Out
+        ),
+        props
+    )
+
+    t:Play()
+    return t
+end
+
+local function frame(p,x,y,w,h,color)
+    return new("Frame",p,{
+        Position = UDim2.fromOffset(x,y),
+        Size = UDim2.fromOffset(w,h),
+        BackgroundColor3 = color or C.Card,
+        BorderSizePixel = 0
+    })
+end
+
+local function text(p,s,size,x,y,w,h,color)
+    return new("TextLabel",p,{
+        Text = s,
+        TextSize = size,
+        TextColor3 = color or C.White,
+        Font = Enum.Font.GothamMedium,
+        Position = UDim2.fromOffset(x,y),
+        Size = UDim2.fromOffset(w,h),
+        BackgroundTransparency = 1,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd
+    })
+end
+
+local function center(o)
+    o.TextXAlignment = Enum.TextXAlignment.Center
+    return o
+end
+
+local function button(p,s,x,y,w,h)
+    local b = new("TextButton",p,{
+        Text = s,
+        TextSize = 12,
+        TextColor3 = C.White,
+        Font = Enum.Font.GothamBold,
+        Position = UDim2.fromOffset(x,y),
+        Size = UDim2.fromOffset(w,h),
+        BackgroundColor3 = C.Card,
+        AutoButtonColor = false,
+        BorderSizePixel = 0
+    })
+
+    round(b,10)
+    return b
+end
+
+local function normalize(s)
+    return tostring(s or ""):lower():gsub("[^%w]","")
+end
+
+-- SYSTEM INFORMATION
+
+local executor = "Unknown"
+local executorVersion = "Unknown"
+local platform = "Unknown"
+local VIM
+
+if type(identifyexecutor) == "function" then
+    local ok,a,b = pcall(identifyexecutor)
+
+    if ok then
+        executor = tostring(a or "Unknown")
+        executorVersion = tostring(b or "Unknown")
+    end
+end
+
+if executor == "Unknown"
+    and type(getexecutorname) == "function" then
+
+    pcall(function()
+        executor = tostring(getexecutorname())
+    end)
+end
+
+pcall(function()
+    platform = UIS:GetPlatform().Name
+end)
+
+pcall(function()
+    VIM = game:GetService("VirtualInputManager")
+end)
+
+if platform == "Unknown" then
+    platform = UIS.TouchEnabled
+        and "Mobile / Tablet"
+        or "Desktop / Other"
+end
+
+local function inputType()
+
+    local ok,result = pcall(function()
+        return UIS.PreferredInput.Name
+    end)
+
+    if ok then return result end
+
+    return UIS.TouchEnabled
+        and "Touch"
+        or "Keyboard / Mouse"
+end
+
+-- WINDUI INTERFACE | NO LEGACY FLOATING PROFILE
+local knownPlayerGui = {}
+for _,obj in ipairs(pg:GetChildren()) do knownPlayerGui[obj] = true end
+
+local WindUI
+local ok,result = pcall(function()
+    return loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
+end)
+if ok and type(result) == "table" and type(result.CreateWindow) == "function" then
+    WindUI = result
+else
+    warn("[SH] WindUI unavailable:",result)
+    return
+end
+
+local gui = new("ScreenGui",pg,{
+    Name = "SH_SYI_V15",
+    ResetOnSpawn = false,
+    DisplayOrder = 500,
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+})
+local root = new("Frame",gui,{
+    Size = UDim2.fromScale(1,1),
+    BackgroundTransparency = 1,
+    Active = false
+})
+local function fit(w,h)
+    local s = root.AbsoluteSize
+    if s.X <= 0 or s.Y <= 0 then return 1 end
+    return math.clamp(math.min((s.X-18)/w,(s.Y-18)/h),.15,1)
+end
+
+local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(800,600)
+local openButtonConfig = {
+    Title = "SCRIPT HUB",
+    Icon = "shield",
+    Enabled = true,
+    Draggable = true,
+    OnlyMobile = false
+}
+local Window = WindUI:CreateWindow({
+    Title = "SCRIPT HUB",
+    Author = "SURVIVE YOUR IDEAS | ECLIPSE V1.5",
+    Icon = "shield",
+    Folder = "SurviveYourIdeasWindUI",
+    Theme = "Dark",
+    Transparent = true,
+    Resizable = true,
+    HideSearchBar = false,
+    SideBarWidth = 140,
+    Size = UDim2.fromOffset(math.max(280,math.min(560,vp.X-24)), math.max(250,math.min(420,vp.Y-24))),
+    MinSize = Vector2.new(280,250),
+    ToggleKey = Enum.KeyCode.RightShift,
+    OpenButton = openButtonConfig
+})
+safe("Open button",function() Window:EditOpenButton(openButtonConfig) end)
+local menuOpen = true
+safe("Window events",function()
+    Window:OnOpen(function() menuOpen = true end)
+    Window:OnClose(function() menuOpen = false end)
+end)
+
+local libraryGuis = {}
+for _,obj in ipairs(pg:GetChildren()) do
+    if not knownPlayerGui[obj] and obj ~= gui and obj:IsA("ScreenGui") then
+        libraryGuis[obj] = true
+    end
+end
+local function ownInterface(obj)
+    if obj:IsDescendantOf(gui) then return true end
+    local screen = obj:FindFirstAncestorOfClass("ScreenGui")
+    return screen ~= nil and (libraryGuis[screen] == true or screen.Name:lower():find("windui",1,true) ~= nil)
+end
+
+local pages = {}
+for _,item in ipairs({
+    {"Inicio","house"},{"Survival","shield"},{"Movement","move"},
+    {"Visuals","eye"},{"Auto Word","type"},{"Settings","settings"}
+}) do
+    pages[item[1]] = Window:Tab({Title=item[1],Icon=item[2]})
+end
+
+-- The original modules update status.Text; this bridge sends changes to WindUI.
+-- No custom menu or floating profile is instantiated.
+local function info(page,message,color,height)
+    local paragraph = page:Paragraph({Title="Status",Desc=message})
+    local values = {Text=message,TextColor3=color}
+    return setmetatable({}, {
+        __index = values,
+        __newindex = function(_,key,value)
+            if values[key] == value then return end
+            values[key] = value
+            if key == "Text" and running then
+                pcall(function() paragraph:SetDesc(tostring(value)) end)
+            end
+        end
+    })
+end
+local controls = {}
+local function toggle(page,name,desc,key)
+    controls[key] = page:Toggle({Title=name,Desc=desc,Value=cfg[key],
+        Callback=function(value)
+            if not running then return end
+            cfg[key] = value == true
+            save(key == "AutoSave")
+        end})
+end
+local function action(page,name,fn,color)
+    return page:Button({Title=name,Callback=function()
+        if running then safe(name,fn) end
+    end})
+end
+local function adjust(page,name,key,min,max,step)
+    return page:Slider({Title=name,Step=step,Value={Min=min,Max=max,Default=cfg[key]},
+        Callback=function(value)
+            if not running then return end
+            cfg[key]=math.clamp(tonumber(value) or cfg[key],min,max)
+            save()
+        end})
+end
+
+local avatar = ""
+pcall(function()
+    avatar = P:GetUserThumbnailAsync(me.UserId,Enum.ThumbnailType.HeadShot,Enum.ThumbnailSize.Size150x150)
+end)
+pages.Inicio:Paragraph({Title=me.DisplayName,Desc="@"..me.Name.." | ONLINE",Image=avatar,ImageSize=52})
+local fpsLabel=info(pages.Inicio,"FPS: --",C.Green)
+pages.Inicio:Paragraph({Title="ECLIPSE OBSIDIAN V1.5",Desc="Survive Your Ideas | WindUI | Original V1.4 modules"})
+action(pages.Inicio,"Minimize Menu",function() Window:Close() end)
+
+-- SURVIVAL PAGE
+
+local emergencyStatus = info(
+    pages.Survival,
+    "EMERGENCY SYSTEM: OFF",
+    C.Green,42
+)
+
+toggle(pages.Survival,
+    "Emergency Teleport",
+    "Fast response to damage and danger",
+    "EmergencyTP"
+)
+
+toggle(pages.Survival,
+    "Auto Escape",
+    "Independent hazard avoidance",
+    "AutoEscape"
+)
+
+toggle(pages.Survival,
+    "Anti Return",
+    "Avoid previously escaped locations",
+    "AntiReturn"
+)
+
+toggle(pages.Survival,
+    "Anti Knockback",
+    "Reduce excessive horizontal velocity",
+    "AntiKnockback"
+)
+
+toggle(pages.Survival,
+    "Low Health Alert",
+    "Warning below 35% health",
+    "HealthAlert"
+)
+
+toggle(pages.Survival,
+    "Disaster Alert",
+    "Detect nearby hazards",
+    "DisasterAlert"
+)
+
+local survivalStatus = info(
+    pages.Survival,
+    "MONITORING ENVIRONMENT",
+    C.Gray,47
+)
+
+-- MOVEMENT PAGE
+
+toggle(pages.Movement,
+    "Speed Boost",
+    "Adjustable walking speed",
+    "Speed"
+)
+
+adjust(pages.Movement,
+    "Walk Speed","SpeedValue",16,80,5
+)
+
+toggle(pages.Movement,
+    "Fly",
+    "Mobile and desktop flight",
+    "Fly"
+)
+
+adjust(pages.Movement,
+    "Fly Speed","FlySpeed",20,100,5
+)
+
+toggle(pages.Movement,
+    "Infinite Jump",
+    "Additional jumps in the air",
+    "Jump"
+)
+
+toggle(pages.Movement,
+    "Noclip",
+    "Local collision changes",
+    "Noclip"
+)
+
+-- VISUALS PAGE
+
+toggle(pages.Visuals,
+    "Player ESP",
+    "Nearby player outlines",
+    "PlayerESP"
+)
+
+toggle(pages.Visuals,
+    "Monster ESP",
+    "Recognized monster outlines",
+    "MonsterESP"
+)
+
+toggle(pages.Visuals,
+    "Disaster ESP",
+    "Recognized hazard outlines",
+    "DisasterESP"
+)
+
+toggle(pages.Visuals,
+    "Health ESP",
+    "Display health information",
+    "HealthESP"
+)
+
+toggle(pages.Visuals,
+    "Distance Indicator",
+    "Distance in studs",
+    "Distance"
+)
+
+-- AUTO WORD PAGE
+
+local wordPage = pages["Auto Word"]
+
+toggle(wordPage,
+    "Automatic Words",
+    "Normal words only - no purchases",
+    "AutoWord"
+)
+
+local wordStats = info(
+    wordPage,
+    "HEALTH: -- | PLAYERS: --",
+    C.White,42
+)
+
+local selectedWord = info(
+    wordPage,
+    "SELECTED WORD: --",
+    accent,39
+)
+
+local wordStatus = info(
+    wordPage,
+    "AUTO WORD: OFF",
+    C.Green,43
+)
+
+local wordDebug = info(
+    wordPage,
+    "WRITE: -- | INPUT: -- | SEND: --",
+    C.Gray,43
+)
+
+-- SETTINGS PAGE
+
+toggle(pages.Settings,
+    "Auto Save",
+    "Save local preferences",
+    "AutoSave"
+)
+
+local systemInfo = info(
+    pages.Settings,
+    "EXECUTOR: "..executor..
+    "\nVERSION: "..executorVersion..
+    "\nDEVICE: "..platform..
+    "\nINPUT: "..inputType(),
+    C.Gray,90
+)
+
+local settingsFPS = info(
+    pages.Settings,
+    "FPS: --",C.Green,34
+)
+
+info(
+    pages.Settings,
+    "PLACE ID: "..game.PlaceId,
+    C.Gray,34
+)
+
+-- WINDUI THEMES
+local themeNames={"Purple","White","Blue","Green","Red","Gold"}
+local registered={}
+for _,name in ipairs(themeNames) do
+    registered[name] = pcall(function()
+        WindUI:AddTheme({Name="Eclipse "..name, Accent=C.Card, Background=C.Black,
+            Outline=C[name],Text=C.White,Placeholder=C.Gray,Button=C.Edge,Icon=C[name]})
+    end)
+end
+local function applyTheme()
+    accent = C[cfg.Theme] or C.Purple
+    if registered[cfg.Theme] then
+        safe("Theme",function() WindUI:SetTheme("Eclipse "..cfg.Theme) end)
+    end
+end
+if not table.find(themeNames,cfg.Theme) then cfg.Theme="Purple" end
+pages.Settings:Dropdown({Title="Interface Color",Values=themeNames,Value=cfg.Theme,
+    Callback=function(value)
+        if type(value)=="table" then value=value[1] end
+        if table.find(themeNames,value) then cfg.Theme=value; applyTheme(); save() end
+    end})
+action(pages.Settings,"Restore WindUI Open Button",function()
+    Window:EditOpenButton(openButtonConfig)
+end)
+
+-- CHARACTER HELPERS
+
+local function humanoid()
+
+    local c = me.Character
+
+    return c and
+        c:FindFirstChildOfClass("Humanoid")
+end
+
+local function rootPart()
+
+    local c = me.Character
+
+    return c and
+        c:FindFirstChild("HumanoidRootPart")
+end
+
+local function partOf(obj)
+
+    if not obj then return nil end
+
+    if obj:IsA("BasePart") then
+        return obj
+    end
+
+    if obj:IsA("Model") then
+        return obj:FindFirstChild("HumanoidRootPart")
+            or obj.PrimaryPart
+            or obj:FindFirstChildWhichIsA("BasePart",true)
+    end
+end
+
+-- HAZARD DETECTION
+
+local monsterNames = {
+    "shark","zombie","monster",
+    "dinosaur","godzilla"
+}
+
+local disasterNames = {
+    "tsunami","tornado","meteor",
+    "blackhole","lava","flood",
+    "volcano","supernova","lightning"
+}
+
+local function classify(obj)
+
+    if not obj:IsA("Model")
+        and not obj:IsA("BasePart") then
+
+        return nil
+    end
+
+    local name = normalize(obj.Name)
+
+    for _,word in ipairs(monsterNames) do
+        if name:find(word,1,true) then
+            return "Monster"
+        end
+    end
+
+    for _,word in ipairs(disasterNames) do
+        if name:find(word,1,true) then
+            return "Disaster"
+        end
+    end
+end
+
+local function registerHazard(obj)
+
+    local kind = classify(obj)
+
+    if not kind then return end
+
+    local parent = obj.Parent
+
+    while parent and parent ~= workspace do
+
+        if classify(parent) then return end
+
+        parent = parent.Parent
+    end
+
+    hazards[obj] = kind
+end
+
+task.spawn(function()
+
+    for i,obj in ipairs(workspace:GetDescendants()) do
+
+        if not running then return end
+
+        registerHazard(obj)
+
+        if i%200 == 0 then
+            task.wait()
+        end
+    end
+end)
+
+connect(
+    workspace.DescendantAdded,
+    registerHazard
+)
+
+connect(workspace.DescendantRemoving,function(obj)
+    hazards[obj] = nil
+end)
+
+local function nearestHazard(position)
+
+    local nearest
+    local distance = math.huge
+
+    for obj in pairs(hazards) do
+
+        if obj:IsDescendantOf(workspace) then
+
+            local part = partOf(obj)
+
+            if part then
+
+                local d =
+                    (position-part.Position).Magnitude
+
+                if d < distance then
+                    nearest = part
+                    distance = d
+                end
+            end
+        else
+            hazards[obj] = nil
+        end
+    end
+
+    return nearest,distance
+end
+
+-- UNIFIED EMERGENCY CONTROLLER
+
+local escape = {
+    Mode = "IDLE",
+    LockUntil = 0,
+    LastTP = -math.huge,
+    LastMove = -math.huge,
+    LastHealth = nil,
+    RecentDamage = 0,
+    DamageTime = 0,
+    Origin = nil,
+    OriginUntil = 0,
+    Moving = false,
+    SafePositions = {},
+    LastSaved = 0
+}
+
+local function rayParams()
+
+    local params = RaycastParams.new()
+
+    params.FilterType =
+        Enum.RaycastFilterType.Exclude
+
+    params.FilterDescendantsInstances =
+        me.Character and {me.Character} or {}
+
+    return params
+end
+
+local function groundAt(position)
+
+    local params = rayParams()
+
+    local hit = workspace:Raycast(
+        position+Vector3.new(0,10,0),
+        Vector3.new(0,-35,0),
+        params
+    )
+
+    if not hit then return nil end
+
+    if hit.Material == Enum.Material.Water then
+        return nil
+    end
+
+    if hit.Normal.Y < .65 then return nil end
+
+    if hit.Instance:IsA("BasePart")
+        and not hit.Instance.CanCollide then
+
+        return nil
+    end
+
+    local current = hit.Instance
+
+    while current and current ~= workspace do
+
+        if classify(current) then
+            return nil
+        end
+
+        current = current.Parent
+    end
+
+    local ground =
+        hit.Position+Vector3.new(0,3.5,0)
+
+    if workspace:Raycast(
+        ground,
+        Vector3.new(0,3.5,0),
+        params
+    ) then
+
+        return nil
+    end
+
+    return ground
+end
+
+-- ANTI RETURN PROTECTION
+
+local function forbidden(position)
+
+    if not cfg.AntiReturn then
+        return false
+    end
+
+    if escape.Origin
+        and os.clock() < escape.OriginUntil then
+
+        return (
+            position-escape.Origin
+        ).Magnitude < 35
+    end
+
+    return false
+end
+
+local function rememberSafe()
+
+    local r,h = rootPart(),humanoid()
+
+    if not r or not h or h.Health <= 0 then
+        return
+    end
+
+    if escape.Mode ~= "IDLE" then
+        return
+    end
+
+    if h.FloorMaterial == Enum.Material.Air then
+        return
+    end
+
+    if os.clock()-escape.LastSaved < 1.5 then
+        return
+    end
+
+    if forbidden(r.Position) then
+        return
+    end
+
+    local _,danger = nearestHazard(r.Position)
+
+    if danger < 65 then return end
+
+    local point = groundAt(r.Position)
+
+    if point then
+
+        escape.LastSaved = os.clock()
+
+        table.insert(
+            escape.SafePositions,
+            point
+        )
+
+        if #escape.SafePositions > 10 then
+            table.remove(
+                escape.SafePositions,1
+            )
+        end
+    end
+end
+
+-- FAST SAFE POSITION SEARCH
+
+local function findSafe()
+
+    local r = rootPart()
+
+    if not r then return nil end
+
+    local origin = r.Position
+    local hazard = nearestHazard(origin)
+
+    local away = Vector3.new(1,0,0)
+
+    if hazard then
+
+        local delta =
+            origin-hazard.Position
+
+        delta = Vector3.new(
+            delta.X,0,delta.Z
+        )
+
+        if delta.Magnitude > .1 then
+            away = delta.Unit
+        end
+    end
+
+    local best
+    local bestScore = -math.huge
+
+    local function evaluate(position)
+
+        if forbidden(position) then return end
+
+        local ground = groundAt(position)
+
+        if not ground then return end
+
+        if forbidden(ground) then return end
+
+        local d = (ground-origin).Magnitude
+
+        if d < 15 or d > 160 then return end
+
+        local _,danger = nearestHazard(ground)
+
+        if danger < 55 then return end
+
+        local score =
+            math.min(danger,300)-d*.25
+
+        if score > bestScore then
+
+            bestScore = score
+            best = ground
+        end
+    end
+
+    -- Prefer moving away from the threat.
+
+    for _,radius in ipairs({45,75,110}) do
+
+        for _,degrees in ipairs({
+            0,45,-45,90,-90
+        }) do
+
+            local angle = math.rad(degrees)
+
+            local direction = Vector3.new(
+                away.X*math.cos(angle)
+                    -away.Z*math.sin(angle),
+                0,
+                away.X*math.sin(angle)
+                    +away.Z*math.cos(angle)
+            )
+
+            evaluate(
+                origin+direction*radius
+            )
+        end
+
+        if best then
+            return best
+        end
+    end
+
+    -- Alternative directions.
+
+    for _,radius in ipairs({45,80,120}) do
+
+        for i=1,8 do
+
+            local angle = i*math.pi/4
+
+            evaluate(origin+Vector3.new(
+                math.cos(angle)*radius,
+                0,
+                math.sin(angle)*radius
+            ))
+        end
+
+        if best then return best end
+    end
+
+    -- Previously visited positions.
+
+    for _,position in ipairs(
+        escape.SafePositions
+    ) do
+
+        evaluate(position)
+    end
+
+    return best
+end
+
+-- CANCEL OLD AUTO ESCAPE MOVEMENT
+
+local function cancelEscape()
+
+    local h,r = humanoid(),rootPart()
+
+    if escape.Moving and h and r then
+
+        h:MoveTo(r.Position)
+        h:Move(Vector3.zero,false)
+    end
+
+    escape.Moving = false
+end
+
+-- PRIORITY TELEPORT
+
+local function teleportSafe()
+
+    local now = os.clock()
+
+    if escape.Mode == "TELEPORTING" then
+        return false
+    end
+
+    if now-escape.LastTP < 1.2 then
+        return false
+    end
+
+    local r,h = rootPart(),humanoid()
+
+    if not r or not h or h.Health <= 0 then
+        return false
+    end
+
+    escape.LastTP = now
+
+    escape.Mode = "TELEPORTING"
+
+    -- Stop the old destination before moving.
+
+    cancelEscape()
+
+    escape.LockUntil = now+1.8
+
+    emergencyStatus.Text =
+        "FINDING SAFE POSITION"
+
+    local target = findSafe()
+
+    if not target then
+
+        escape.Mode = "RECOVERY"
+
+        emergencyStatus.Text =
+            "NO SAFE POSITION FOUND"
+
+        emergencyStatus.TextColor3 = C.Gold
+
+        return false
+    end
+
+    escape.Origin = r.Position
+    escape.OriginUntil = now+10
+
+    r.AssemblyLinearVelocity = Vector3.zero
+    r.AssemblyAngularVelocity = Vector3.zero
+
+    r.CFrame = CFrame.new(target)
+
+    -- Reset MoveTo after the teleport.
+
+    h:MoveTo(target)
+    h:Move(Vector3.zero,false)
+
+    escape.Moving = false
+    escape.Mode = "RECOVERY"
+    escape.LockUntil = os.clock()+1.8
+    escape.RecentDamage = 0
+
+    emergencyStatus.Text =
+        "EMERGENCY TELEPORT REQUESTED"
+
+    emergencyStatus.TextColor3 = C.Green
+
+    task.delay(.35,function()
+
+        if not running then return end
+
+        if rootPart() ~= r then return end
+
+        if (r.Position-target).Magnitude > 18 then
+
+            emergencyStatus.Text =
+                "TELEPORT NOT CONFIRMED"
+
+            emergencyStatus.TextColor3 = C.Gold
+
+            escape.LockUntil =
+                math.max(
+                    escape.LockUntil,
+                    os.clock()+2
+                )
+        end
+    end)
+
+    return true
+end
+
+action(
+    pages.Movement,
+    "Safe Zone Teleport",
+    teleportSafe,C.Green
+)
+
+-- FAST SURVIVAL ENGINE
+
+local function updateEmergency()
+
+    local r,h = rootPart(),humanoid()
+
+    if not r or not h or h.Health <= 0 then
+
+        escape.LastHealth = nil
+        escape.RecentDamage = 0
+        return
+    end
+
+    local now = os.clock()
+
+    local hp =
+        h.Health/math.max(h.MaxHealth,1)
+
+    local damage = escape.LastHealth
+        and math.max(
+            0,escape.LastHealth-h.Health
+        )
+        or 0
+
+    escape.LastHealth = h.Health
+
+    if now-escape.DamageTime > .5 then
+        escape.RecentDamage = 0
+    end
+
+    if damage > 0 then
+
+        escape.RecentDamage += damage
+        escape.DamageTime = now
+    end
+
+    if now < escape.LockUntil then
+
+        cancelEscape()
+
+        escape.Mode = "RECOVERY"
+
+        return
+    end
+
+    if escape.Mode == "RECOVERY" then
+        escape.Mode = "IDLE"
+    end
+
+    if escape.Mode == "TELEPORTING" then
+        return
+    end
+
+    if not cfg.EmergencyTP
+        and not cfg.AutoEscape then
+
+        cancelEscape()
+        escape.Mode = "IDLE"
+
+        emergencyStatus.Text =
+            "EMERGENCY SYSTEM: OFF"
+
+        return
+    end
+
+    local nearest,danger =
+        nearestHazard(r.Position)
+
+    local emergency =
+        danger < 24
+        or escape.RecentDamage >= h.MaxHealth*.15
+        or (hp < .3 and danger < 55)
+
+    -- PRIORITY 1: TELEPORT
+
+    if cfg.EmergencyTP
+        and emergency
+        and now-escape.LastTP >= 1.2 then
+
+        teleportSafe()
+
+        -- Never run Auto Escape
+        -- in the same update as teleport.
+
+        return
+    end
+
+    -- PRIORITY 2: AUTO ESCAPE
+
+    if cfg.AutoEscape
+        and not cfg.Fly
+        and nearest
+        and danger < 45 then
+
+        if now-escape.LastMove < .2 then
+            return
+        end
+
+        escape.LastMove = now
+
+        local delta =
+            r.Position-nearest.Position
+
+        delta = Vector3.new(
+            delta.X,0,delta.Z
+        )
+
+        if delta.Magnitude < .1 then
+            return
+        end
+
+        local away = delta.Unit
+
+        local moved = false
+
+        for _,degrees in ipairs({
+            0,35,-35,70,-70
+        }) do
+
+            local angle = math.rad(degrees)
+
+            local direction = Vector3.new(
+                away.X*math.cos(angle)
+                    -away.Z*math.sin(angle),
+                0,
+                away.X*math.sin(angle)
+                    +away.Z*math.cos(angle)
+            )
+
+            local target =
+                r.Position+direction*16
+
+            if not forbidden(target) then
+
+                local ground = groundAt(target)
+
+                local wall = workspace:Raycast(
+                    r.Position,
+                    direction*16,
+                    rayParams()
+                )
+
+                if ground and not wall then
+
+                    h:MoveTo(ground)
+
+                    escape.Mode = "ESCAPING"
+                    escape.Moving = true
+
+                    emergencyStatus.Text =
+                        "AUTO ESCAPE ACTIVE"
+
+                    moved = true
+                    break
+                end
+            end
+        end
+
+        if not moved then
+
+            cancelEscape()
+
+            escape.Mode = "IDLE"
+
+            emergencyStatus.Text =
+                "ESCAPE PATH BLOCKED"
+        end
+
+    else
+
+        cancelEscape()
+
+        escape.Mode = "IDLE"
+
+        emergencyStatus.Text =
+            cfg.EmergencyTP
+            and "EMERGENCY SYSTEM: READY"
+            or "AUTO ESCAPE: STANDBY"
+
+        emergencyStatus.TextColor3 = C.Green
+    end
+
+    if cfg.EmergencyTP then
+        rememberSafe()
+    end
+end
+
+-- SURVIVAL STATUS
+
+local function updateSurvival()
+
+    local r,h = rootPart(),humanoid()
+
+    if not r or not h or h.Health <= 0 then
+        return
+    end
+
+    local hp =
+        h.Health/math.max(h.MaxHealth,1)
+
+    local nearest,danger =
+        nearestHazard(r.Position)
+
+    if cfg.HealthAlert and hp < .35 then
+
+        survivalStatus.Text =
+            "LOW HEALTH: "..math.floor(hp*100).."%"
+
+        survivalStatus.TextColor3 = C.Red
+
+    elseif cfg.DisasterAlert
+        and nearest and danger < 100 then
+
+        survivalStatus.Text =
+            "DANGER: "..nearest.Name..
+            "\n"..math.floor(danger).." studs"
+
+        survivalStatus.TextColor3 = C.Gold
+
+    else
+
+        survivalStatus.Text =
+            "ENVIRONMENT MONITORING ACTIVE"
+
+        survivalStatus.TextColor3 = C.Green
+    end
+
+    if cfg.AntiKnockback
+        and not cfg.Fly
+        and escape.Mode == "IDLE" then
+
+        local v = r.AssemblyLinearVelocity
+
+        local flat =
+            Vector3.new(v.X,0,v.Z)
+
+        local limit =
+            math.max(h.WalkSpeed*2,55)
+
+        if flat.Magnitude > limit then
+
+            local reduced = flat.Unit*limit
+
+            r.AssemblyLinearVelocity =
+                Vector3.new(
+                    reduced.X,v.Y,reduced.Z
+                )
+        end
+    end
+end
+
+-- SPEED
+
+local speedHum
+local originalSpeed
+local appliedSpeed
+
+local function restoreSpeed()
+
+    if speedHum
+        and speedHum.Parent
+        and speedHum.WalkSpeed == appliedSpeed then
+
+        speedHum.WalkSpeed = originalSpeed
+    end
+
+    speedHum = nil
+    originalSpeed = nil
+    appliedSpeed = nil
+end
+
+local function updateSpeed()
+
+    local h = humanoid()
+
+    if not cfg.Speed or not h or h.Health <= 0 then
+        restoreSpeed()
+        return
+    end
+
+    if speedHum ~= h then
+
+        restoreSpeed()
+
+        speedHum = h
+        originalSpeed = h.WalkSpeed
+    end
+
+    if appliedSpeed ~= cfg.SpeedValue then
+
+        appliedSpeed = cfg.SpeedValue
+        h.WalkSpeed = appliedSpeed
+    end
+end
+
+-- NOCLIP
+
+local collision = {}
+
+local function restoreCollision()
+
+    for part,value in pairs(collision) do
+
+        if part.Parent and not part.CanCollide then
+            part.CanCollide = value
+        end
+    end
+
+    table.clear(collision)
+end
+
+connect(RS.Stepped,function()
+
+    if not running then return end
+
+    if cfg.Noclip and me.Character then
+
+        for _,obj in ipairs(
+            me.Character:GetDescendants()
+        ) do
+
+            if obj:IsA("BasePart") then
+
+                if collision[obj] == nil then
+                    collision[obj] = obj.CanCollide
+                end
+
+                obj.CanCollide = false
+            end
+        end
+
+    elseif next(collision) then
+
+        restoreCollision()
+    end
+end)
+
+connect(UIS.JumpRequest,function()
+
+    if cfg.Jump and not cfg.Fly then
+
+        local h = humanoid()
+
+        if h and h.Health > 0 then
+
+            h:ChangeState(
+                Enum.HumanoidStateType.Jumping
+            )
+        end
+    end
+end)
+
+-- FLY
+
+local flyPad = frame(
+    root,12,0,118,48,C.Black
+)
+
+flyPad.Position = UDim2.new(0,12,1,-140)
+flyPad.Visible = false
+
+round(flyPad,12)
+stroke(flyPad,accent)
+
+local up = button(
+    flyPad,"UP",4,4,54,40
+)
+
+local down = button(
+    flyPad,"DOWN",60,4,54,40
+)
+
+local vertical = 0
+local heldInput
+
+local function bindHold(b,direction)
+
+    connect(b.InputBegan,function(i)
+
+        if i.UserInputType == Enum.UserInputType.Touch
+        or i.UserInputType == Enum.UserInputType.MouseButton1 then
+
+            heldInput = i
+            vertical = direction
+        end
+    end)
+end
+
+bindHold(up,1)
+bindHold(down,-1)
+
+connect(UIS.InputEnded,function(i)
+
+    if i == heldInput then
+
+        heldInput = nil
+        vertical = 0
+    end
+end)
+
+local attachment
+local velocity
+
+local function stopFly()
+
+    if velocity then
+        velocity:Destroy()
+        velocity = nil
+    end
+
+    if attachment then
+        attachment:Destroy()
+        attachment = nil
+    end
+
+    flyPad.Visible = false
+    vertical = 0
+    heldInput = nil
+end
+
+local function updateFly()
+
+    local r,h = rootPart(),humanoid()
+
+    if not cfg.Fly
+        or not r or not h
+        or h.Health <= 0 then
+
+        stopFly()
+        return
+    end
+
+    if escape.Mode == "TELEPORTING"
+        or os.clock() < escape.LockUntil then
+
+        stopFly()
+        return
+    end
+
+    if not attachment
+        or attachment.Parent ~= r then
+
+        stopFly()
+
+        attachment = new("Attachment",r,{})
+
+        velocity = new("LinearVelocity",r,{
+            Attachment0 = attachment,
+            RelativeTo = Enum.ActuatorRelativeTo.World,
+            MaxForce = math.huge,
+            VectorVelocity = Vector3.zero
+        })
+    end
+
+    flyPad.Visible = UIS.TouchEnabled
+
+    local y = vertical
+
+    if not UIS:GetFocusedTextBox() then
+
+        if UIS:IsKeyDown(Enum.KeyCode.Space) then
+            y = 1
+        elseif UIS:IsKeyDown(
+            Enum.KeyCode.LeftControl
+        ) then
+            y = -1
+        end
+    end
+
+    local direction =
+        h.MoveDirection+Vector3.new(0,y,0)
+
+    if direction.Magnitude > 1 then
+        direction = direction.Unit
+    end
+
+    velocity.VectorVelocity =
+        direction*cfg.FlySpeed
+end
+
+-- COMPACT ESP
+
+local function removeMarker(obj)
+
+    local m = markers[obj]
+
+    if not m then return end
+
+    m.Highlight:Destroy()
+    m.Billboard:Destroy()
+
+    markers[obj] = nil
+end
+
+local function addMarker(obj,part,kind)
+
+    if markers[obj] then return end
+
+    local color =
+        kind == "Player" and C.Blue
+        or kind == "Monster" and C.Red
+        or C.Gold
+
+    local highlight = new("Highlight",gui,{
+        Adornee = obj,
+        FillTransparency = 1,
+        OutlineTransparency = .1,
+        OutlineColor = color,
+        DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    })
+
+    local billboard = new("BillboardGui",gui,{
+        Adornee = part,
+        Size = UDim2.fromOffset(110,33),
+        StudsOffsetWorldSpace = Vector3.new(0,3,0),
+        AlwaysOnTop = true,
+        MaxDistance = 500
+    })
+
+    local label = center(text(
+        billboard,obj.Name,
+        10,0,0,110,33,color
+    ))
+
+    label.TextWrapped = true
+    label.TextStrokeTransparency = .2
+
+    markers[obj] = {
+        Highlight = highlight,
+        Billboard = billboard,
+        Label = label,
+        Part = part
+    }
+end
+
+local function updateESP()
+
+    local r = rootPart()
+    local desired = {}
+
+    if not r then return end
+
+    if cfg.PlayerESP then
+
+        for _,plr in ipairs(P:GetPlayers()) do
+
+            if plr ~= me and plr.Character then
+
+                local obj = plr.Character
+                local part = partOf(obj)
+
+                if part and
+                    (part.Position-r.Position).Magnitude < 500 then
+
+                    desired[obj] = {part,"Player"}
+                end
+            end
+        end
+    end
+
+    local count = 0
+
+    for obj,kind in pairs(hazards) do
+
+        if count >= 20 then break end
+
+        local enabled =
+            kind == "Monster" and cfg.MonsterESP
+            or kind == "Disaster" and cfg.DisasterESP
+
+        if enabled and obj:IsDescendantOf(workspace) then
+
+            local part = partOf(obj)
+
+            if part and
+                (part.Position-r.Position).Magnitude < 500 then
+
+                desired[obj] = {part,kind}
+                count += 1
+            end
+        end
+    end
+
+    for obj,m in pairs(markers) do
+
+        if not desired[obj]
+            or desired[obj][1] ~= m.Part then
+
+            removeMarker(obj)
+        end
+    end
+
+    for obj,data in pairs(desired) do
+
+        addMarker(obj,data[1],data[2])
+
+        local m = markers[obj]
+        local caption = obj.Name
+
+        if cfg.Distance then
+
+            caption ..= "\n"..math.floor(
+                (m.Part.Position-r.Position).Magnitude
+            ).." studs"
+        end
+
+        if cfg.HealthESP and obj:IsA("Model") then
+
+            local h =
+                obj:FindFirstChildOfClass("Humanoid")
+
+            if h then
+                caption ..= " | HP "..math.floor(h.Health)
+            end
+        end
+
+        m.Label.Text = caption
+    end
+end
+
+-- AUTO WORD
+-- ORIGINAL V1.3 LOGIC
+
+local freeWords = {
+    capybara = true,
+    peace = true,
+    shield = true,
+    star = true,
+    doctor = true,
+    jesus = true
+}
+
+local previousWord
+
+local function livingPlayers()
+
+    local count = 0
+
+    for _,plr in ipairs(P:GetPlayers()) do
+
+        local h = plr.Character
+            and plr.Character:FindFirstChildOfClass("Humanoid")
+
+        if h and h.Health > 0 then
+            count += 1
+        end
+    end
+
+    return count
+end
+
+local function chooseWord()
+
+    local h,r = humanoid(),rootPart()
+
+    if not h or not r or h.Health <= 0 then
+        return nil
+    end
+
+    local hp =
+        h.Health/math.max(h.MaxHealth,1)
+
+    local players = livingPlayers()
+    local _,danger = nearestHazard(r.Position)
+
+    local options
+
+    if hp < .35 then
+
+        options = {
+            "doctor","jesus","capybara"
+        }
+
+    elseif hp < .65 then
+
+        options = {"capybara","doctor"}
+
+    elseif danger < 50 then
+
+        options = {"peace","shield","star"}
+
+    elseif players >= 15 then
+
+        options = {"shield","peace"}
+
+    elseif players <= 5 then
+
+        options = {"star","peace"}
+
+    else
+
+        options = {"capybara","shield"}
+    end
+
+    for _,word in ipairs(options) do
+
+        if freeWords[word]
+            and word ~= previousWord then
+
+            return word
+        end
+    end
+
+    return options[1]
+end
+
+local function visible(obj)
+
+    local current = obj
+
+    while current and current ~= pg do
+
+        if current:IsA("GuiObject")
+            and not current.Visible then
+
+            return false
+        end
+
+        if current:IsA("ScreenGui")
+            and not current.Enabled then
+
+            return false
+        end
+
+        current = current.Parent
+    end
+
+    if current ~= pg then return false end
+
+    if obj:IsA("GuiObject") then
+
+        return obj.AbsoluteSize.X > 0
+            and obj.AbsoluteSize.Y > 0
+    end
+
+    return true
+end
+
+local function getButtonText(b)
+
+    local strings = {b.Name}
+
+    if b:IsA("TextButton") then
+        table.insert(strings,b.Text)
+    end
+
+    for _,child in ipairs(b:GetDescendants()) do
+
+        if child:IsA("TextLabel")
+            and child.Visible then
+
+            table.insert(strings,child.Text)
+        end
+    end
+
+    return table.concat(strings," "):lower()
+end
+
+local function paidButton(b)
+
+    local caption = getButtonText(b)
+
+    return caption:find("next",1,true)
+        or caption:find("robux",1,true)
+        or caption:find("premium",1,true)
+        or caption:find("purchase",1,true)
+        or caption:find("comprar",1,true)
+        or caption:find("siguiente",1,true)
+        or caption:find("gamepass",1,true)
+end
+
+local function matchesButton(b,allowed)
+
+    if paidButton(b) then return false end
+
+    local values = {b.Name}
+
+    if b:IsA("TextButton") then
+        table.insert(values,b.Text)
+    end
+
+    for _,child in ipairs(b:GetDescendants()) do
+
+        if child:IsA("TextLabel")
+            and child.Visible then
+
+            table.insert(values,child.Text)
+        end
+    end
+
+    for _,value in ipairs(values) do
+        if allowed[normalize(value)] then
+            return true
+        end
+    end
+
+    return false
+end
+
+local writeNames = {
+    write = true,
+    writeenter = true,
+    escribir = true,
+    escribirenter = true
+}
+
+local sendNames = {
+    send = true,
+    sendenter = true,
+    submit = true,
+    submitenter = true,
+    enviar = true,
+    enviarenter = true
+}
+
+local function scanGameUI()
+
+    local state = {
+        OwnTurn = false,
+        Write = nil,
+        Input = nil,
+        Send = nil,
+        Diagnostic = {}
+    }
+
+    local writes = {}
+    local inputs = {}
+    local sends = {}
+
+    for _,obj in ipairs(pg:GetDescendants()) do
+
+        if not ownInterface(obj)
+            and visible(obj) then
+
+            if obj:IsA("TextLabel")
+                or obj:IsA("TextButton") then
+
+                local caption = obj.Text:lower()
+
+                if caption:find("your turn to write",1,true)
+                    or caption:find("your turn",1,true)
+                    or caption:find("tu turno",1,true)
+                    or caption:find("you are the writer",1,true) then
+
+                    state.OwnTurn = true
+
+                    table.insert(
+                        state.Diagnostic,
+                        "TURN: "..obj:GetFullName()
+                    )
+                end
+            end
+
+            if obj:IsA("GuiButton")
+                and obj.Active then
+
+                if matchesButton(obj,writeNames) then
+
+                    table.insert(writes,obj)
+
+                    table.insert(
+                        state.Diagnostic,
+                        "WRITE: "..obj:GetFullName()
+                    )
+                end
+
+                if matchesButton(obj,sendNames) then
+
+                    table.insert(sends,obj)
+
+                    table.insert(
+                        state.Diagnostic,
+                        "SEND: "..obj:GetFullName()
+                    )
+                end
+
+            elseif obj:IsA("TextBox")
+                and obj.TextEditable then
+
+                table.insert(inputs,obj)
+
+                table.insert(
+                    state.Diagnostic,
+                    "INPUT: "..obj:GetFullName()
+                )
+            end
+        end
+    end
+
+    if #writes == 1 then
+        state.Write = writes[1]
+    end
+
+    if state.OwnTurn then
+
+        local pairsFound = {}
+
+        for _,box in ipairs(inputs) do
+
+            local parent = box.Parent
+
+            for level=1,4 do
+
+                if not parent
+                    or parent:IsA("ScreenGui") then
+
+                    break
+                end
+
+                local nearby = {}
+
+                for _,b in ipairs(sends) do
+
+                    if b:IsDescendantOf(parent) then
+                        table.insert(nearby,b)
+                    end
+                end
+
+                if #nearby == 1 then
+
+                    table.insert(pairsFound,{
+                        Input = box,
+                        Send = nearby[1]
+                    })
+
+                    break
+
+                elseif #nearby > 1 then
+                    break
+                end
+
+                parent = parent.Parent
+            end
+        end
+
+        if #pairsFound == 1 then
+
+            state.Input = pairsFound[1].Input
+            state.Send = pairsFound[1].Send
+        end
+    end
+
+    return state
+end
+
+-- AUTO WORD INPUT
+
+local function pressButton(b)
+
+    if not b
+        or not visible(b)
+        or paidButton(b) then
+
+        return false
+    end
+
+    if not VIM then return false end
+
+    local point =
+        b.AbsolutePosition+b.AbsoluteSize/2
+
+    local screen =
+        b:FindFirstAncestorOfClass("ScreenGui")
+
+    if screen and not screen.IgnoreGuiInset then
+        point += GS:GetGuiInset()
+    end
+
+    -- Avoid simulated clicks while the menu is open.
+    if menuOpen then return false end
+
+    if UIS.TouchEnabled then
+
+        local ok = pcall(function()
+
+            VIM:SendTouchEvent(
+                7521,0,point.X,point.Y
+            )
+
+            task.wait(.035)
+
+            VIM:SendTouchEvent(
+                7521,2,point.X,point.Y
+            )
+        end)
+
+        if ok then return true end
+    end
+
+    local ok = pcall(function()
+
+        VIM:SendMouseButtonEvent(
+            point.X,point.Y,0,true,game,0
+        )
+
+        task.wait(.035)
+
+        VIM:SendMouseButtonEvent(
+            point.X,point.Y,0,false,game,0
+        )
+    end)
+
+    return ok
+end
+
+local submitted = false
+local processing = false
+local writeAttempted = false
+local lastTurnSeen = -math.huge
+
+local function updateAutoWord()
+
+    local h = humanoid()
+
+    local hp = h and math.floor(
+        h.Health/math.max(h.MaxHealth,1)*100
+    ) or 0
+
+    wordStats.Text =
+        "HEALTH: "..hp..
+        "%  |  PLAYERS: "..livingPlayers()
+
+    if not cfg.AutoWord then
+
+        wordStatus.Text = "AUTO WORD: OFF"
+        return
+    end
+
+    if menuOpen then
+        wordStatus.Text = "MINIMIZE MENU TO RUN AUTO WORD"
+        return
+    end
+
+    local state = scanGameUI()
+
+    wordDebug.Text =
+        "WRITE: "..(state.Write and "YES" or "NO")..
+        " | INPUT: "..(state.Input and "YES" or "NO")..
+        " | SEND: "..(state.Send and "YES" or "NO")
+
+    local word = chooseWord()
+
+    if word then
+
+        selectedWord.Text =
+            "SELECTED WORD: "..word:upper()
+    end
+
+    if not state.OwnTurn then
+
+        if os.clock()-lastTurnSeen > 1.5 then
+
+            submitted = false
+            writeAttempted = false
+        end
+
+        wordStatus.Text =
+            "WAITING FOR YOUR TURN"
+
+        return
+    end
+
+    lastTurnSeen = os.clock()
+
+    if submitted or processing then return end
+
+    if not state.Input or not state.Send then
+
+        if state.Write and not writeAttempted then
+
+            processing = true
+            writeAttempted = true
+
+            task.spawn(function()
+
+                local ok,result =
+                    pcall(pressButton,state.Write)
+
+                processing = false
+
+                if not running then return end
+
+                wordStatus.Text =
+                    ok and result
+                    and "WRITE INPUT REQUESTED"
+                    or "OPEN WRITE MANUALLY"
+            end)
+
+        else
+
+            wordStatus.Text =
+                "TURN DETECTED - WAITING FOR INPUT"
+        end
+
+        return
+    end
+
+    if not word or not freeWords[word] then
+        return
+    end
+
+    local box = state.Input
+    local send = state.Send
+
+    if box.Text ~= "" then
+
+        wordStatus.Text =
+            "TEXT ALREADY ENTERED"
+
+        return
+    end
+
+    local focused = UIS:GetFocusedTextBox()
+
+    if focused and focused ~= box then
+        return
+    end
+
+    processing = true
+
+    task.spawn(function()
+
+        local ok,err = pcall(function()
+
+            if not running or not cfg.AutoWord or menuOpen then
+                return
+            end
+
+            if not visible(box)
+                or not visible(send)
+                or box.Text ~= "" then
+
+                return
+            end
+
+            box.Text = word
+
+            task.wait(.15)
+
+            if not running or not cfg.AutoWord or menuOpen then
+                return
+            end
+
+            local current = scanGameUI()
+
+            if not current.OwnTurn
+                or current.Input ~= box
+                or current.Send ~= send
+                or box.Text ~= word then
+
+                return
+            end
+
+            submitted = true
+            previousWord = word
+
+            if pressButton(send) then
+
+                wordStatus.Text =
+                    "SEND REQUESTED: "..word:upper()
+
+            else
+
+                wordStatus.Text =
+                    "WORD READY - PRESS SEND"
+            end
+        end)
+
+        processing = false
+
+        if not ok and running then
+
+            wordStatus.Text = "INPUT ERROR"
+
+            warn("[SH AUTO WORD]",err)
+        end
+    end)
+end
+
+-- INTEGRATED DIAGNOSTIC
+
+local lastDiagnostic = ""
+
+action(wordPage,
+    "Scan Game Interface",
+    function()
+
+        local state = scanGameUI()
+
+        local lines = {
+            "PLACE ID: "..game.PlaceId,
+            "EXECUTOR: "..executor,
+            "PLATFORM: "..platform,
+            "OWN TURN: "..tostring(state.OwnTurn)
+        }
+
+        for _,line in ipairs(state.Diagnostic) do
+            table.insert(lines,line)
+        end
+
+        lastDiagnostic =
+            table.concat(lines,"\n")
+
+        wordDebug.Text =
+            "TURN: "..tostring(state.OwnTurn)..
+            " | WRITE: "..tostring(state.Write ~= nil)..
+            "\nINPUT: "..tostring(state.Input ~= nil)..
+            " | SEND: "..tostring(state.Send ~= nil)
+
+        print(lastDiagnostic)
+
+    end,accent
+)
+
+action(wordPage,
+    "Copy Diagnostic",
+    function()
+
+        if lastDiagnostic == "" then
+
+            wordStatus.Text = "PRESS SCAN FIRST"
+            return
+        end
+
+        if type(setclipboard) == "function" then
+
+            local ok =
+                pcall(setclipboard,lastDiagnostic)
+
+            wordStatus.Text =
+                ok and "DIAGNOSTIC COPIED"
+                or "COPY NOT SUPPORTED"
+
+        else
+
+            wordStatus.Text =
+                "CHECK EXECUTOR CONSOLE"
+        end
+    end,C.Gray
+)
+
+-- OPTIMIZED PERFORMANCE LOOPS
+
+local frames = 0
+local fpsTime = 0
+local emergencyTime = 0
+local moduleTime = 0
+local wordTime = 0
+
+connect(RS.RenderStepped,function(dt)
+
+    if not running then return end
+
+    frames += 1
+    fpsTime += dt
+
+    if fpsTime >= 1 then
+
+        local fps =
+            math.floor(frames/fpsTime)
+
+        fpsLabel.Text = "FPS: "..fps
+
+        settingsFPS.Text =
+            "CURRENT FPS: "..fps
+
+        systemInfo.Text =
+            "EXECUTOR: "..executor..
+            "\nVERSION: "..executorVersion..
+            "\nDEVICE: "..platform..
+            "\nINPUT: "..inputType()
+
+        frames = 0
+        fpsTime = 0
+    end
+end)
+
+connect(RS.Heartbeat,function(dt)
+
+    if not running then return end
+
+    emergencyTime += dt
+    moduleTime += dt
+    wordTime += dt
+
+    -- Fast protection update.
+
+    if emergencyTime >= .08 then
+
+        emergencyTime = 0
+
+        local ok =
+            safe("Emergency",updateEmergency)
+
+        if not ok then
+
+            escape.Mode = "RECOVERY"
+            escape.LockUntil = os.clock()+1
+        end
+    end
+
+    if cfg.Fly or attachment then
+        safe("Fly",updateFly)
+    end
+
+    if moduleTime >= .35 then
+
+        moduleTime = 0
+
+        safe("ESP",updateESP)
+        safe("Speed",updateSpeed)
+        safe("Survival",updateSurvival)
+    end
+
+    if wordTime >= .45 then
+
+        wordTime = 0
+
+        safe("Auto Word",updateAutoWord)
+    end
+end)
+
+-- RESPAWN
+
+connect(me.CharacterRemoving,function()
+
+    cancelEscape()
+    stopFly()
+    restoreSpeed()
+    restoreCollision()
+
+    escape.Mode = "IDLE"
+    escape.LastHealth = nil
+    escape.RecentDamage = 0
+    escape.LockUntil = 0
+    escape.LastTP = -math.huge
+    escape.Origin = nil
+    escape.OriginUntil = 0
+
+    table.clear(escape.SafePositions)
+
+    submitted = false
+    writeAttempted = false
+
+    for obj in pairs(markers) do
+        removeMarker(obj)
+    end
+end)
+
+-- CLEANUP
+
+local function cleanup(destroy)
+
+    if not running then return end
+
+    running = false
+
+    save()
+
+    pcall(cancelEscape)
+    pcall(stopFly)
+    pcall(restoreSpeed)
+    pcall(restoreCollision)
+
+    for obj in pairs(markers) do
+        pcall(removeMarker,obj)
+    end
+
+    for _,c in ipairs(connections) do
+        c:Disconnect()
+    end
+
+    env.SH_SYI_Cleanup = nil
+
+    if gui.Parent then gui:Destroy() end
+    if destroy ~= false then
+        pcall(function() Window:Destroy() end)
+    end
+end
+
+env.SH_SYI_Cleanup = cleanup
+
+connect(gui.Destroying,function()
+    cleanup()
+end)
+safe("Destroy event",function()
+    Window:OnDestroy(function() cleanup(false) end)
+end)
+
+action(
+    pages.Settings,
+    "Unload Script Hub",
+    function()
+        cleanup()
+    end,C.Red
+)
+
+applyTheme()
+
+-- ORIGINAL ECLIPSE CINEMATIC INTRO
+
+local intro
+local introDone = false
+
+local function finishIntro()
+
+    if introDone or not running then
+        return
+    end
+
+    introDone = true
+
+    if intro then
+        intro:Destroy()
+        intro = nil
+    end
+
+    safe("Open menu",function()
+        Window:Open()
+        menuOpen = true
+        pages.Inicio:Select()
+    end)
+end
+
+safe("Close for intro",function() Window:Close() end)
+task.delay(12,finishIntro)
+
+task.spawn(function()
+
+    local ok,err = pcall(function()
+
+        intro = frame(
+            root,0,0,360,410,C.White
+        )
+
+        intro.AnchorPoint =
+            Vector2.new(.5,.5)
+
+        intro.Position =
+            UDim2.fromScale(.5,.5)
+
+        round(intro,26)
+
+        new("UIGradient",intro,{
+            Color = ColorSequence.new(
+                Color3.fromRGB(36,32,52),
+                C.Black
+            ),
+            Rotation = 135
+        })
+
+        local border =
+            stroke(intro,accent,1.5)
+
+        local introScale = new(
+            "UIScale",intro,{
+                Scale = fit(360,410)*.8
+            }
+        )
+
+
+        local emblem = frame(
+            intro,95,11,170,170,C.Black
+        )
+
+        emblem.BackgroundTransparency = 1
+
+        local function ring(size,color,width)
+
+            local f = new("Frame",emblem,{
+                AnchorPoint = Vector2.new(.5,.5),
+                Position = UDim2.fromScale(.5,.5),
+                Size = UDim2.fromOffset(size,size),
+                BackgroundTransparency = 1
+            })
+
+            round(f,100)
+
+            return stroke(f,color,width)
+        end
+
+        local glow = ring(156,accent,8)
+        glow.Transparency = .9
+
+        local outer = ring(148,accent,1)
+        local middle = ring(130,C.White,2)
+        local inner = ring(111,C.Gray,1)
+
+        local orbit = frame(
+            emblem,20,20,130,130,C.Black
+        )
+
+        orbit.BackgroundTransparency = 1
+
+        local orbit2 = frame(
+            emblem,11,11,148,148,C.Black
+        )
+
+        orbit2.BackgroundTransparency = 1
+
+        local dot1 = frame(
+            orbit,61,-4,8,8,accent
+        )
+
+        round(dot1,100)
+        stroke(dot1,accent,4)
+
+        local dot2 = frame(
+            orbit2,71,-3,6,6,C.White
+        )
+
+        round(dot2,100)
+
+        local sh = center(text(
+            emblem,"SH",
+            63,0,0,170,170
+        ))
+
+        sh.Font = Enum.Font.GothamBlack
+
+        center(text(
+            intro,
+            "S C R I P T  H U B",
+            23,0,178,360,35
+        )).Font = Enum.Font.GothamBlack
+
+        center(text(
+            intro,
+            "E C L I P S E  P R E M I U M",
+            11,0,213,360,20,C.Gray
+        ))
+
+        frame(intro,25,241,310,1,C.Edge)
+
+        local load = text(
+            intro,
+            "Checking system...",
+            12,25,251,260,24,C.Gray
+        )
+
+        local percent = text(
+            intro,"0%",
+            13,285,251,50,24
+        )
+
+        percent.TextXAlignment =
+            Enum.TextXAlignment.Right
+
+        local track = frame(
+            intro,25,281,310,6,C.Edge
+        )
+
+        round(track,10)
+
+        local progress = frame(
+            track,0,0,0,6,accent
+        )
+
+        round(progress,10)
+
+        local warning = frame(
+            intro,20,300,320,77,
+            Color3.fromRGB(49,26,34)
+        )
+
+        round(warning,12)
+        stroke(warning,C.Red,1.5)
+
+        center(text(
+            warning,
+            "ADVERTENCIA",
+            12,0,5,320,22,C.Red
+        )).Font = Enum.Font.GothamBlack
+
+        local disclaimer = center(text(
+            warning,
+            "No soy responsable si te banean.\nUsa este script bajo tu propia responsabilidad.",
+            12,12,27,296,44,C.White
+        ))
+
+        disclaimer.TextWrapped = true
+
+        disclaimer.TextTruncate =
+            Enum.TextTruncate.None
+
+        center(text(
+            intro,
+            "OBSIDIAN EDITION / V1.5",
+            10,0,384,360,20,C.Gray
+        ))
+
+        tween(introScale,.7,{
+            Scale = fit(360,410)
+        })
+
+        local stages = {
+            "Checking system...",
+            "Detecting platform...",
+            "Executor: "..executor,
+            "Loading WindUI interface...",
+            "Initializing emergency protection...",
+            "Initializing Auto Word...",
+            "Finalizing..."
+        }
+
+        local started = os.clock()
+
+        while running and not introDone do
+
+            local t = os.clock()-started
+
+            local p = math.clamp(
+                t/5.5,0,1
+            )
+
+            orbit.Rotation = t*160
+            orbit2.Rotation = -t*85
+
+            glow.Transparency =
+                .82+math.sin(t*3)*.13
+
+            progress.Size =
+                UDim2.fromScale(p,1)
+
+            percent.Text =
+                math.floor(p*100).."%"
+
+            load.Text = stages[
+                math.min(
+                    #stages,
+                    math.floor(p*#stages)+1
+                )
+            ]
+
+            if p >= 1 then break end
+
+            task.wait(.02)
+        end
+
+        if not running or introDone then
+            return
+        end
+
+        load.Text = "SYSTEM READY"
+
+        load.TextColor3 = C.Green
+        percent.TextColor3 = C.Green
+
+        for _,s in ipairs({
+            glow,outer,middle,inner,border
+        }) do
+
+            tween(s,.5,{
+                Color = C.Green
+            })
+        end
+
+        tween(dot1,.5,{
+            BackgroundColor3 = C.Green
+        })
+
+        tween(dot2,.5,{
+            BackgroundColor3 = C.Green
+        })
+
+        tween(progress,.5,{
+            BackgroundColor3 = C.Green
+        })
+
+        tween(sh,.5,{
+            TextColor3 = C.Green
+        })
+
+        task.wait(2.5)
+
+        if not running or introDone then
+            return
+        end
+
+        tween(introScale,.35,{
+            Scale = fit(360,410)*.75
+        })
+
+        task.wait(.37)
+    end)
+
+    if not ok then
+        warn("[SH INTRO]",err)
+    end
+
+    finishIntro()
+end)
+
+print("[SH] OBSIDIAN EDITION V1.5 | WINDUI")
+print("[SH] EMERGENCY CONTROLLER LOADED")
+print("[SH] ANTI RETURN LOADED")
+print("[SH] AUTO WORD V1.3 PRESERVED")
