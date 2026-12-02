@@ -1,4 +1,4 @@
--- SCRIPT HUB | SURVIVE YOUR IDEAS | ECLIPSE OBSIDIAN V2.1
+-- SCRIPT HUB | SURVIVE YOUR IDEAS | ECLIPSE OBSIDIAN V2.3
 -- Rebuilt from the supplied V1.5. LucidUI 0.12.2 API.
 -- Client-side experimental features; server acceptance is not guaranteed.
 -- No purchase automation. Test only where permitted.
@@ -17,10 +17,10 @@ for _,name in ipairs({'SH_SYI_V15','SH_SYI_V2_Controls','SH_SYI_V2_Error'}) do l
 local S={alive=true,links={},markers={},hazards={},errors={},stats={},jobs={},generation=0,dirty=false}
 local C=Color3.fromRGB
 local colors={Player=C(91,158,255),Monster=C(255,83,111),Disaster=C(243,203,120)}
-local defaults={EmergencyTP=false,AutoEscape=false,AntiReturn=true,AntiKnockback=false,HealthAlert=true,DisasterAlert=true,Speed=false,SpeedValue=30,Fly=false,FlySpeed=45,Jump=false,Noclip=false,PlayerESP=false,MonsterESP=false,DisasterESP=false,HealthESP=true,Distance=true,AutoWord=false,AutoSave=true,Theme='Nebula',ThreatRadius=45,EmergencyRadius=24,MarkerRange=500,MarkerLimit=24,ReactionMs=80,HealthThreshold=35}
+local defaults={EmergencyTP=false,AutoEscape=false,AntiReturn=true,AntiKnockback=false,HealthAlert=true,DisasterAlert=true,Speed=false,SpeedValue=30,Fly=false,FlySpeed=45,Jump=false,Noclip=false,PlayerESP=false,MonsterESP=false,DisasterESP=false,HealthESP=true,Distance=true,AutoWord=false,AutoSave=true,Theme='Nebula',ThreatRadius=45,EmergencyRadius=24,MarkerRange=500,MarkerLimit=24,ReactionMs=80,HealthThreshold=35,ProtectSafeBase=true,SafeBaseRadius=18,LandingMargin=12,PredictionTime=0.6}
 local cfg={}
 for k,v in pairs(defaults) do cfg[k]=v end
-local limits={SpeedValue={16,80},FlySpeed={20,100},ThreatRadius={25,100},EmergencyRadius={10,50},MarkerRange={100,800},MarkerLimit={5,30},ReactionMs={50,300},HealthThreshold={10,70}}
+local limits={SpeedValue={16,80},FlySpeed={20,100},ThreatRadius={25,100},EmergencyRadius={10,50},MarkerRange={100,800},MarkerLimit={5,30},ReactionMs={50,300},HealthThreshold={10,70},SafeBaseRadius={5,50},LandingMargin={5,40},PredictionTime={0,1.5}}
 local file='SH_SYI_V2.json'
 local storage=type(readfile)=='function' and type(writefile)=='function'
 local UI,W,gui,cleanup
@@ -103,26 +103,86 @@ local function runJobs()
     end
 end
 -- HAZARD INDEX: event driven, bounded startup scan, model deduplication.
-local monsterNames={'shark','zombie','monster','dinosaur','godzilla'}
-local disasterNames={'tsunami','tornado','meteor','blackhole','lava','flood','volcano','supernova','lightning'}
+-- Safe-zone detection uses explicit names or attributes, not arbitrary "base" names.
+-- Names are conservative candidates; the actual map is not available in this environment.
+local safeNames={nukebase=true,basenuke=true,nukesafezone=true,nukeshelter=true,nukebunker=true,safezone=true,safearea=true}
+local zoneParts={}
+local manualBase=nil
+local function safeIdentity(o)
+    if not o then return false end
+    return o:GetAttribute('IsSafeZone')==true or o:GetAttribute('SafeZone')==true or safeNames[normalized(o.Name)]==true
+end
+local function safeAncestor(o)
+    while o and o~=workspace do
+        if safeIdentity(o) then return o end
+        o=o.Parent
+    end
+end
+local function indexZone(o)
+    -- Only explicit parts can serve as volume markers. Models are checked via floor ancestry.
+    if o:IsA('BasePart') and safeIdentity(o) then zoneParts[o]=true end
+end
+-- Public event names are aliases, not verified internal Roblox instance names.
+local eventNames={
+    Monster={'shark','zombie','monster','dinosaur','godzilla','trex','worm','kingkong','whale','spider','snake','wolf','octopus','lion','bear','crocodile','mosquito','bees','jellyfish','dragon','giant','devil','robot','ninja','ogre','animatronic','nextbot','mummy','skeleton','slime','pirate','sirenhead','skinwalker','werewolf','herobrine','reaper','slenderman','clown','scp096','seek','mahoraga','kaiju','finalboss','alien'},
+    Disaster={'tsunami','tidalwave','tornado','meteor','meteorshower','blackhole','lava','flood','flashflood','volcano','supernova','lightning','nuke','nuclearstrike','fallout','apocalypse','antimatter','earthquake','titanic','satellite','acidrain','acid','epidemic','rumbling','wildfire','fire','zone','storm','thunderstorm','blizzard','sandstorm','sandshower','hail','heatwave','airstrike','fireball','bomb','missile','rocket','explosion','laserbeam','radiation','shockwave'}
+}
+local eventIndex={}
+for kind,names in pairs(eventNames) do for _,name in ipairs(names) do eventIndex[name]=kind end end
+local aliases={maremoto='tsunami',terremoto='earthquake',inundacion='flood',volcan='volcano',agujeronegro='blackhole',lluviaacida='acidrain',tormenta='storm',tiburon='shark',dinosaurio='dinosaur',meteorito='meteor',incendio='fire',apocalipsis='apocalypse'}
+local function namedEvent(value)
+    local n=normalized(value)
+    if eventIndex[n] then return eventIndex[n],n end
+    n=n:gsub('%d+$','')
+    n=aliases[n] or n
+    if eventIndex[n] then return eventIndex[n],n end
+    -- Match known wrappers without treating arbitrary scenery as a hazard.
+    for _,suffix in ipairs({'projectile','hazard','hitbox','damagezone','wave','model','npc','effect','event','mastered','attack','part'}) do
+        if #n>#suffix and n:sub(-#suffix)==suffix then
+            local k=n:sub(1,#n-#suffix); if eventIndex[k] then return eventIndex[k],k end
+        end
+    end
+    for _,prefix in ipairs({'mastered','disaster','hazard','event','active','spawned'}) do
+        if n:sub(1,#prefix)==prefix then local k=n:sub(#prefix+1); if eventIndex[k] then return eventIndex[k],k end end
+    end
+end
 local function classify(o)
     if not (o:IsA('Model') or o:IsA('BasePart')) then return end
-    local n=normalized(o.Name)
-    for _,w in ipairs(monsterNames) do if n:find(w,1,true) then return 'Monster' end end
-    for _,w in ipairs(disasterNames) do if n:find(w,1,true) then return 'Disaster' end end
+    if safeAncestor(o) then return end
+    local ancestor=o
+    while ancestor and ancestor~=workspace do
+        if ancestor:IsA('Model') and P:GetPlayerFromCharacter(ancestor) then return end
+        ancestor=ancestor.Parent
+    end
+    if o:GetAttribute('Active')==false or o:GetAttribute('IsHazard')==false then return end
+    local name=normalized(o.Name)
+    if name:find('warning',1,true) or name:find('spawner',1,true) or name:find('safe',1,true) or name:find('bunker',1,true) or name:find('shelter',1,true) or name:find('base',1,true) or name:find('preview',1,true) or name:find('template',1,true) then return end
+    for _,key in ipairs({'HazardType','DisasterType','EventName','HazardName'}) do
+        local value=o:GetAttribute(key)
+        if type(value)=='string' then local kind,event=namedEvent(value); if kind then return kind,event end end
+    end
+    if o:GetAttribute('IsHazard')==true or o:GetAttribute('IsDisaster')==true then return 'Disaster',name end
+    local kind,event=namedEvent(o.Name)
+    if kind then return kind,event end
+    for _,key in ipairs({'tsunami','tornado','meteor','blackhole','volcano','supernova','earthquake','dinosaur','godzilla','zombie','shark','acidrain','nuclearstrike','flashflood','sandstorm'}) do
+        if name:find(key,1,true) then return eventIndex[key],key end
+    end
 end
 local function partOf(o)
     if o:IsA('BasePart') then return o end
     if o:IsA('Model') then return o:FindFirstChild('HumanoidRootPart') or o.PrimaryPart or o:FindFirstChildWhichIsA('BasePart',true) end
 end
 local function register(o)
-    local kind=classify(o); if not kind then return end
+    indexZone(o)
+    local kind,event=classify(o); if not kind then S.hazards[o]=nil; return end
     local parent=o.Parent
     while parent and parent~=workspace do
-        if classify(parent) then return end
+        if classify(parent) then S.hazards[o]=nil; return end
         parent=parent.Parent
     end
-    S.hazards[o]={kind=kind,part=nil,cf=nil,size=nil,updated=0}
+    local e=S.hazards[o]
+    if e and e.kind==kind and e.event==event then return end
+    S.hazards[o]={kind=kind,event=event,part=nil,cf=nil,size=nil,updated=0}
 end
 local function refreshBounds(o,e,now)
     if e.cf and now-e.updated<0.12 and e.part and e.part.Parent then return true end
@@ -144,9 +204,13 @@ end
 local function snapshot()
     local now=os.clock(); local result={}
     for o,e in pairs(S.hazards) do
-        if not o:IsDescendantOf(workspace) then S.hazards[o]=nil
-        elseif refreshBounds(o,e,now) then result[#result+1]={object=o,kind=e.kind,part=e.part,cf=e.cf,size=e.size} end
+        if not o:IsDescendantOf(workspace) or not classify(o) then S.hazards[o]=nil
+        elseif refreshBounds(o,e,now) then result[#result+1]={object=o,kind=e.kind,event=e.event,part=e.part,cf=e.cf,size=e.size,velocity=e.part.AssemblyLinearVelocity} end
     end
+    local counts,summary={},{}
+    for _,e in ipairs(result) do local k=e.event or e.object.Name; counts[k]=(counts[k] or 0)+1 end
+    for k,n in pairs(counts) do summary[#summary+1]=k..' ('..n..')' end
+    table.sort(summary); S.stats.eventSummary=table.concat(summary,', ')
     S.stats.hazards=#result; return result
 end
 local function nearest(point,list)
@@ -158,14 +222,17 @@ local function nearest(point,list)
     return best,dist
 end
 local scanSerial=0
+local scanning=false
 local function scanHazards()
-    scanSerial=scanSerial+1; local serial=scanSerial
+    if scanning then return end
+    scanning=true; scanSerial=scanSerial+1; local serial=scanSerial
     task.spawn(function()
         for i,o in ipairs(workspace:GetDescendants()) do
-            if not S.alive or serial~=scanSerial then return end
-            if o.Parent then register(o) end
+            if not S.alive or serial~=scanSerial then scanning=false; return end
+            if o.Parent then guarded('Hazard index',register,o) end
             if i%250==0 then task.wait() end
         end
+        scanning=false
     end)
 end
 -- SURVIVAL: single owner for automatic movement, no competing jobs.
@@ -179,6 +246,40 @@ local function rayParams()
     local p=RaycastParams.new(); p.FilterType=Enum.RaycastFilterType.Exclude
     p.FilterDescendantsInstances=me.Character and {me.Character} or {}; return p
 end
+-- Check the floor and explicit safe-volume markers; do not treat a nearby base as protection.
+local function insideBase(pos,params)
+    if not cfg.ProtectSafeBase then return nil end
+    if manualBase then
+        if manualBase.floor and not manualBase.floor:IsDescendantOf(workspace) then manualBase=nil
+        else
+            local center=manualBase.floor and manualBase.floor.CFrame:PointToWorldSpace(manualBase.localCenter) or manualBase.center
+            local delta=pos-center
+            if math.abs(delta.Y)<=7 and Vector3.new(delta.X,0,delta.Z).Magnitude<=cfg.SafeBaseRadius then
+                return 'Manual Nuke base'
+            end
+        end
+    end
+    local hit=workspace:Raycast(pos+Vector3.new(0,0.5,0),Vector3.new(0,-9,0),params)
+    if hit then
+        local zone=safeAncestor(hit.Instance)
+        if zone then return zone.Name end
+    end
+    for o in pairs(zoneParts) do
+        if not o:IsDescendantOf(workspace) or not safeIdentity(o) then zoneParts[o]=nil
+        else
+            local p=o.CFrame:PointToObjectSpace(pos); local h=o.Size*0.5
+            if math.abs(p.X)<=h.X and math.abs(p.Z)<=h.Z and math.abs(p.Y)<=h.Y then return o.Name end
+        end
+    end
+end
+local function markBase()
+    local _,_,r=living(); if not r then return false,'Character unavailable' end
+    local hit=workspace:Raycast(r.Position,Vector3.new(0,-9,0),rayParams())
+    if not hit or hit.Material==Enum.Material.Water or hit.Normal.Y<0.65 then return false,'Stand on the protected floor first' end
+    if not hit.Instance:IsA('BasePart') or not hit.Instance.CanCollide then return false,'No solid base floor' end
+    manualBase={center=r.Position,floor=hit.Instance,localCenter=hit.Instance.CFrame:PointToObjectSpace(r.Position)}
+    return true,'Nuke base marked for this session'
+end
 local function groundAt(pos,params)
     local hit=workspace:Raycast(pos+Vector3.new(0,10,0),Vector3.new(0,-40,0),params)
     if not hit or hit.Material==Enum.Material.Water or hit.Normal.Y<0.65 then return end
@@ -187,6 +288,14 @@ local function groundAt(pos,params)
     while o and o~=workspace do if classify(o) then return end; o=o.Parent end
     local target=hit.Position+Vector3.new(0,3.5,0)
     if workspace:Raycast(target,Vector3.new(0,3.5,0),params) then return end
+    -- Verify support under the landing footprint, not only the center point.
+    for _,off in ipairs({Vector3.new(2,0,0),Vector3.new(-2,0,0),Vector3.new(0,0,2),Vector3.new(0,0,-2)}) do
+        local support=workspace:Raycast(target+off,Vector3.new(0,-7,0),params)
+        if not support or support.Material==Enum.Material.Water or support.Normal.Y<0.65 then return end
+        if support.Instance:IsA('BasePart') and not support.Instance.CanCollide then return end
+        if math.abs(support.Position.Y-hit.Position.Y)>2.5 or classify(support.Instance) then return end
+        if workspace:Raycast(target+off,Vector3.new(0,3,0),params) then return end
+    end
     return target
 end
 local function forbidden(p,now)
@@ -200,62 +309,105 @@ local function rotated(d,degrees)
     local a=math.rad(degrees); local c,s=math.cos(a),math.sin(a)
     return Vector3.new(d.X*c-d.Z*s,0,d.X*s+d.Z*c)
 end
+-- Conservative prediction: compare the current and a short extrapolation of each hazard.
+local function projectedClearance(point,list)
+    local best=math.huge
+    for _,e in ipairs(list) do
+        local d=edgeDistance(point,e.cf,e.size)
+        local v=e.velocity
+        if v and v.Magnitude>0.1 and v.Magnitude<350 and cfg.PredictionTime>0 then
+            d=math.min(d,edgeDistance(point,e.cf+v*cfg.PredictionTime,e.size),edgeDistance(point,e.cf+v*(cfg.PredictionTime*0.5),e.size))
+        end
+        best=math.min(best,d)
+    end
+    return best
+end
 local function safeTarget(origin,list,walking)
     local now=os.clock(); local threat=nearest(origin,list); local away=awayFrom(origin,threat)
     local params=rayParams(); local best,score=nil,-math.huge
-    local _,current=nearest(origin,list)
+    local current=projectedClearance(origin,list)
+    local evaluated=0
     local function evaluate(p)
         if forbidden(p,now) then return end
         local ground=groundAt(p,params); if not ground or forbidden(ground,now) then return end
         local d=(ground-origin).Magnitude
         if d<5 or d>160 then return end
-        local _,danger=nearest(ground,list)
+        evaluated=evaluated+1
+        local shelter=insideBase(ground,params)
+        local danger=projectedClearance(ground,list)
         if walking then
-            if danger<current+2 or workspace:Raycast(origin,Vector3.new(ground.X-origin.X,0,ground.Z-origin.Z),params) then return end
-        elseif danger<cfg.ThreatRadius+10 then return end
-        local value=math.min(danger,300)-d*0.25
+            if not shelter and danger<current+2 then return end
+            if workspace:Raycast(origin,Vector3.new(ground.X-origin.X,0,ground.Z-origin.Z),params) then return end
+        elseif not shelter and danger<cfg.ThreatRadius+cfg.LandingMargin then return end
+        local value=math.min(danger,300)-d*0.45+(shelter and 350 or 0)-math.abs(ground.Y-origin.Y)*0.25
         if value>score then best,score=ground,value end
     end
-    for _,radius in ipairs(walking and {12,18} or {45,75,110}) do
+    -- Compare all search rings rather than accepting the first merely usable spot.
+    for _,radius in ipairs(walking and {12,18} or {30,45,75,110,140}) do
         for _,a in ipairs({0,35,-35,70,-70,120,-120,180}) do evaluate(origin+rotated(away,a)*radius) end
-        if best then return best end
     end
-    if not walking then for _,p in ipairs(escape.points) do evaluate(p) end end
+    if not walking then
+        for _,p in ipairs(escape.points) do evaluate(p) end
+        if manualBase then
+            local center=manualBase.floor and manualBase.floor.Parent and manualBase.floor.CFrame:PointToWorldSpace(manualBase.localCenter) or manualBase.center
+            evaluate(center)
+        end
+    end
+    S.stats.landingCandidates=evaluated
     return best
 end
 local function teleportSafe(list)
     local _,h,r=living(); if not r then return false end
-    local now=os.clock(); if now-escape.lastTP<1.2 or now<escape.lock then return false end
+    local now=os.clock()
+    local shelter=insideBase(r.Position,rayParams())
+    if shelter then stopWalk(); escape.mode='SAFE BASE'; escape.reason='Stay inside: '..shelter; return false end
+    if now-escape.lastTP<1.2 or now<escape.lock then return false end
+    if cfg.Fly then escape.reason='Flight active; teleport paused'; return false end
     stopWalk(); escape.mode='SEARCHING'; escape.lastTP=now
     local target=safeTarget(r.Position,list or snapshot(),false)
-    if not target then escape.mode='RECOVERY'; escape.reason='No safe position'; escape.lock=now+0.8; return false end
+    if not target then escape.mode='RECOVERY'; escape.reason='No validated landing'; escape.lock=now+0.8; return false end
+    -- Recheck state and destination just before moving.
+    local _,currentH,currentR=living()
+    if currentR~=r or currentH~=h or insideBase(r.Position,rayParams()) then return false end
+    local fresh=snapshot()
+    if not insideBase(target,rayParams()) and projectedClearance(target,fresh)<cfg.ThreatRadius+cfg.LandingMargin then
+        escape.mode='RECOVERY'; escape.reason='Landing became unsafe'; escape.lock=now+0.5; return false
+    end
     escape.origin=r.Position; escape.originUntil=now+10; escape.lock=now+1.6
     escape.mode='RECOVERY'; escape.reason='Teleport requested'; escape.damage=0
     r.AssemblyLinearVelocity=Vector3.zero; r.AssemblyAngularVelocity=Vector3.zero
-    r.CFrame=CFrame.new(target); h:MoveTo(target)
+    r.CFrame=CFrame.new(target)*r.CFrame.Rotation
     local gen=S.generation
     task.delay(0.35,function()
         if not S.alive or gen~=S.generation then return end
         local _,_,current=char()
         if current~=r then return end
-        escape.reason=(r.Position-target).Magnitude<18 and 'Position confirmed' or 'Position not confirmed by client'
+        if (r.Position-target).Magnitude<12 then escape.reason='Position confirmed locally'
+        else escape.reason='Position not confirmed; waiting'; escape.lock=math.max(escape.lock,os.clock()+2) end
     end)
     return true
 end
 local latest={}
 local function survivalTick()
-    local _,h,r=living(); if not r then stopWalk(); escape.lastHealth=nil; escape.mode='WAITING'; return end
+    local _,h,r=living(); if not r then stopWalk(); escape.lastHealth=nil; escape.mode='WAITING'; S.stats.shelter=nil; return end
     local now=os.clock(); latest=snapshot()
     local threat,danger=nearest(r.Position,latest); S.stats.danger=danger; S.stats.threat=threat and threat.object.Name or 'None'
     local hp=h.Health/math.max(h.MaxHealth,1); S.stats.hp=math.floor(hp*100)
     local damage=escape.lastHealth and math.max(0,escape.lastHealth-h.Health) or 0; escape.lastHealth=h.Health
     if now-escape.damageAt>0.5 then escape.damage=0 end
     if damage>0 then escape.damage=escape.damage+damage; escape.damageAt=now end
+    local shelter=insideBase(r.Position,rayParams()); S.stats.shelter=shelter
+    if shelter then
+        stopWalk(); escape.mode='SAFE BASE'; escape.reason='Protected zone: '..shelter
+        escape.damage=0; escape.damageAt=now; return
+    end
     if now<escape.lock then stopWalk(); return end
-    if cfg.EmergencyTP and (danger<cfg.EmergencyRadius or escape.damage>=h.MaxHealth*0.15 or (hp<0.3 and danger<55)) then
+    local predicted=projectedClearance(r.Position,latest); S.stats.predicted=predicted
+    -- Damage alone does not trigger a blind teleport without a recognized nearby threat.
+    if cfg.EmergencyTP and not cfg.Fly and threat and (predicted<cfg.EmergencyRadius or (escape.damage>=h.MaxHealth*0.15 and danger<cfg.ThreatRadius+20) or (hp<0.3 and danger<55)) then
         if teleportSafe(latest) then return end
     end
-    if cfg.AutoEscape and not cfg.Fly and threat and danger<cfg.ThreatRadius then
+    if cfg.AutoEscape and not cfg.Fly and threat and predicted<cfg.ThreatRadius then
         if now-escape.lastWalk>=0.25 then
             escape.lastWalk=now; local target=safeTarget(r.Position,latest,true)
             if target then h:MoveTo(target); escape.moving=true; escape.mode='ESCAPING'; escape.reason='Moving away from hazard'
@@ -525,7 +677,7 @@ end
 local function resetCharacter()
     S.generation=S.generation+1
     guarded('Stop walking',stopWalk); guarded('Stop flight',stopFly); guarded('Restore speed',restoreSpeed); guarded('Restore collision',restoreCollision); guarded('Clear markers',clearMarkers)
-    latest={}; S.stats.hp=nil; S.stats.danger=nil; S.stats.threat=nil
+    latest={}; S.stats.hp=nil; S.stats.danger=nil; S.stats.threat=nil; S.stats.shelter=nil; S.stats.predicted=nil
     escape.mode='WAITING'; escape.lastHealth=nil; escape.damage=0; escape.lock=0; escape.lastTP=-math.huge; escape.lastWalk=0; escape.origin=nil; escape.originUntil=0; escape.points={}; escape.lastPoint=0
     wordState.serial=wordState.serial+1; wordState.submitted=false; wordState.lastAttempt=-math.huge; wordState.pending=nil
 end
@@ -545,7 +697,7 @@ local function build()
     local compiled,err=loadstring(source); assert(compiled,err)
     UI=compiled(); assert(type(UI)=='table' and type(UI.CreateWindow)=='function','LucidUI API not available')
     if UI.OnCleanup then UI:OnCleanup(function() stop(false) end) end
-    W=UI:CreateWindow({Name='SCRIPT HUB',Theme=cfg.Theme,Width=630,Height=450,IntroEnabled=false,IntroTitle='SCRIPT HUB',IntroSubtitle='SURVIVE YOUR IDEAS | V2.1'})
+    W=UI:CreateWindow({Name='SCRIPT HUB',Theme=cfg.Theme,Width=630,Height=450,IntroEnabled=false,IntroTitle='SCRIPT HUB',IntroSubtitle='SURVIVE YOUR IDEAS | V2.3'})
     assert(W and W.Gui and W.Main,'LucidUI window failed')
     if W.Gui:IsA('ScreenGui') then W.Gui.ResetOnSpawn=false end
     if UI.SetEdgeMode then UI:SetEdgeMode('strict') end
@@ -562,7 +714,7 @@ local function build()
     connect(I.JumpRequest,function() if cfg.Jump and not cfg.Fly then local _,h=living(); if h then h:ChangeState(Enum.HumanoidStateType.Jumping) end end end)
     local function section(tab,name) return tab:CreateSection({Name=name}) end
     local home=W:CreateTab({Name='Home',Icon='home'})
-    local overview=section(home,'ECLIPSE OBSIDIAN | V2.1')
+    local overview=section(home,'ECLIPSE OBSIDIAN | V2.3')
     display(overview,'profile','Profile',me.DisplayName..' | @'..me.Name)
     display(overview,'performance','Performance','Waiting for FPS')
     display(overview,'health','Status','Waiting for character')
@@ -575,9 +727,17 @@ local function build()
     slider(a,'ThreatRadius','Escape radius',5); slider(a,'EmergencyRadius','Emergency radius',2); slider(a,'ReactionMs','Analysis interval (ms)',10)
     button(a,'Safe Zone Teleport',function() local ok=teleportSafe(snapshot()); if not ok then notify('Survival',escape.reason) end end)
     display(a,'escape','Controller','Waiting')
+    local base=section(surv,'Safe Base Protection')
+    toggle(base,'ProtectSafeBase','Protect safe base','Blocks automatic and manual escape teleport while inside a recognized or marked base')
+    slider(base,'SafeBaseRadius','Manual base radius (studs)',1)
+    slider(base,'LandingMargin','Landing safety margin',1)
+    slider(base,'PredictionTime','Hazard prediction (seconds)',0.1)
+    button(base,'Mark current Nuke base',function() local ok,msg=markBase(); notify('Safe Base',msg) end)
+    button(base,'Clear manual base',function() manualBase=nil; notify('Safe Base','Manual marker removed') end)
+    display(base,'baseState','Safe base status','Waiting')
     local b=section(surv,'Alerts')
     toggle(b,'HealthAlert','Low Health Alert','Show health warning'); slider(b,'HealthThreshold','Health threshold (%)',5)
-    toggle(b,'DisasterAlert','Disaster Alert','Show nearby threat status'); display(b,'danger','Environment','Waiting')
+    toggle(b,'DisasterAlert','Disaster Alert','Show nearby threat status'); display(b,'danger','Environment','Waiting'); display(b,'events','Recognized active hazards','None')
     local move=W:CreateTab({Name='Movement',Icon='person'})
     local m=section(move,'Movement controls')
     toggle(m,'Speed','Speed Boost','Experimental local speed'); slider(m,'SpeedValue','Walk Speed',1)
@@ -613,9 +773,11 @@ local function build()
         local _,h,r=living(); local hp=S.stats.hp or 0; local distance=S.stats.danger or math.huge
         show('health',r and string.format('Health: %d%% | WalkSpeed: %.1f',hp,h.WalkSpeed) or 'Waiting for character')
         show('escape',escape.mode..' | '..escape.reason)
-        local alert='Monitoring'; if cfg.HealthAlert and hp<cfg.HealthThreshold and r then alert='LOW HEALTH: '..hp..'%' elseif cfg.DisasterAlert and distance<100 then alert='DANGER: '..tostring(S.stats.threat)..' | '..math.floor(distance)..' studs' end
+        show('baseState',(S.stats.shelter and ('INSIDE: '..S.stats.shelter..' | Escape blocked') or 'Outside recognized base')..' | Manual mark: '..(manualBase and 'YES' or 'NO')..' | Landing candidates: '..tostring(S.stats.landingCandidates or 0))
+        local alert='Monitoring'; if S.stats.shelter then alert='Inside safe base' elseif cfg.HealthAlert and hp<cfg.HealthThreshold and r then alert='LOW HEALTH: '..hp..'%' elseif cfg.DisasterAlert and distance<100 then alert='DANGER: '..tostring(S.stats.threat)..' | '..math.floor(distance)..' studs' end
         show('danger',alert)
-        if alert~='Monitoring' and alert~=lastAlert and os.clock()-lastAlertAt>5 then notify('Survival',alert); lastAlertAt=os.clock() end; lastAlert=alert
+        show('events',S.stats.eventSummary and S.stats.eventSummary~='' and S.stats.eventSummary or 'None with physical bounds')
+        if alert~='Monitoring' and alert~='Inside safe base' and alert~=lastAlert and os.clock()-lastAlertAt>5 then notify('Survival',alert); lastAlertAt=os.clock() end; lastAlert=alert
         show('word',wordState.status..' | Selected: '..wordState.selected); show('wordScan',wordState.scan)
         local lines={string.format('Hazards: %d | Markers: %d',S.stats.hazards or 0,S.stats.markers or 0),'Storage: '..tostring(storage)..' | Input: '..tostring(VIM~=nil)}
         for _,j in ipairs(S.jobs) do lines[#lines+1]=string.format('%s: %d runs / %d failures',j.name,j.runs,j.failures) end
@@ -623,11 +785,12 @@ local function build()
         local errs={}; for k,e in pairs(S.errors) do errs[#errs+1]=k..' ('..e.count..'): '..e.message:sub(1,120) end; table.sort(errs); show('errors',#errs>0 and table.concat(errs,'\n') or 'None')
     end
     connect(workspace.DescendantAdded,register)
-    connect(workspace.DescendantRemoving,function(o) S.hazards[o]=nil end)
+    connect(workspace.DescendantRemoving,function(o) S.hazards[o]=nil; zoneParts[o]=nil; if manualBase and manualBase.floor==o then manualBase=nil end end)
     scanHazards()
     connect(me.CharacterRemoving,resetCharacter)
     connect(me.CharacterAdded,function() escape.lastHealth=nil; escape.mode='IDLE'; escape.reason='Character ready' end)
     job('Survival',function() return cfg.ReactionMs/1000 end,survivalTick)
+    job('Hazard reindex',function() return 12 end,scanHazards)
     job('Speed',function() return 0.25 end,speedTick)
     job('ESP',function() return 0.3 end,espTick)
     job('Word',function() return 0.4 end,wordTick)
@@ -638,7 +801,7 @@ local function build()
     local elapsed,frames=0,0
     connect(R.RenderStepped,function(dt) elapsed=elapsed+dt; frames=frames+1; if elapsed>=1 then show('performance',string.format('%d FPS | %s',math.floor(frames/elapsed+0.5),I.TouchEnabled and 'Touch' or 'Keyboard / mouse')); elapsed,frames=0,0 end end)
     if W.Gui then connect(W.Gui.Destroying,function() stop(false) end) end
-    notify('SCRIPT HUB','Survive Your Ideas V2.1 loaded')
+    notify('SCRIPT HUB','Survive Your Ideas V2.3 loaded')
 end
 local ok,err=xpcall(build,function(e) return tostring(e) end)
 if not ok then
