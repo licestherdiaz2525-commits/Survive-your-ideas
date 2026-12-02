@@ -1,4 +1,4 @@
--- SCRIPT HUB | SURVIVE YOUR IDEAS | ECLIPSE OBSIDIAN V2
+-- SCRIPT HUB | SURVIVE YOUR IDEAS | ECLIPSE OBSIDIAN V2.1
 -- Rebuilt from the supplied V1.5. LucidUI 0.12.2 API.
 -- Client-side experimental features; server acceptance is not guaranteed.
 -- No purchase automation. Test only where permitted.
@@ -355,7 +355,11 @@ end
 -- WORD MODULE: exact button labels, explicit turn, no purchases, one attempt per turn.
 local VIM; pcall(function() VIM=game:GetService('VirtualInputManager') end)
 local wordState={submitted=false,busy=false,lastTurn=-math.huge,lastAttempt=-math.huge,previous=nil,status='Off',scan='Not scanned',selected='--',serial=0,pending=nil}
-local freeWords={capybara=true,peace=true,shield=true,star=true,doctor=true,jesus=true}
+-- Ordinary words reported in public game guides, not paid slash commands.
+-- Actual availability and effects remain subject to the game's current rules.
+local attackWords={'nuke','tsunami','black_hole','meteor','supernova','apocalypse','antimatter','lava','earthquake','tornado','dinosaur','zombie'}
+local freeWords={}
+for _,word in ipairs(attackWords) do freeWords[word]=true end
 local writeNames={write=true,writeenter=true,escribir=true,escribirenter=true}
 local sendNames={send=true,sendenter=true,submit=true,submitenter=true,enviar=true,enviarenter=true}
 local function ownInterface(o)
@@ -441,11 +445,16 @@ local function press(b,allowed)
     return up,up and 'Click requested' or 'Click release failed'
 end
 local function chooseWord()
-    local _,h,r=living(); if not r then return end
-    local hp=h.Health/math.max(h.MaxHealth,1); local _,danger=nearest(r.Position,latest)
-    local options=hp<0.35 and {'doctor','jesus','capybara'} or hp<0.65 and {'capybara','doctor'} or danger<50 and {'peace','shield','star'} or {'capybara','shield','peace'}
-    for _,w in ipairs(options) do if freeWords[w] and w~=wordState.previous then return w end end
-    return options[1]
+    local _,_,r=living(); if not r then return nil end
+    -- Cycle through the offensive pool, advancing only after a send request.
+    -- Never substitute healing or protection words automatically.
+    local nextIndex=1
+    for i,w in ipairs(attackWords) do
+        if w==wordState.previous then nextIndex=i%#attackWords+1; break end
+    end
+    local word=attackWords[nextIndex]
+    if freeWords[word] and not word:find('/',1,true) then return word end
+    return nil
 end
 local function wordTick()
     if not cfg.AutoWord then wordState.status='Off'; return end
@@ -536,7 +545,7 @@ local function build()
     local compiled,err=loadstring(source); assert(compiled,err)
     UI=compiled(); assert(type(UI)=='table' and type(UI.CreateWindow)=='function','LucidUI API not available')
     if UI.OnCleanup then UI:OnCleanup(function() stop(false) end) end
-    W=UI:CreateWindow({Name='SCRIPT HUB',Theme=cfg.Theme,Width=630,Height=450,IntroEnabled=false,IntroTitle='SCRIPT HUB',IntroSubtitle='SURVIVE YOUR IDEAS | V2'})
+    W=UI:CreateWindow({Name='SCRIPT HUB',Theme=cfg.Theme,Width=630,Height=450,IntroEnabled=false,IntroTitle='SCRIPT HUB',IntroSubtitle='SURVIVE YOUR IDEAS | V2.1'})
     assert(W and W.Gui and W.Main,'LucidUI window failed')
     if W.Gui:IsA('ScreenGui') then W.Gui.ResetOnSpawn=false end
     if UI.SetEdgeMode then UI:SetEdgeMode('strict') end
@@ -553,7 +562,7 @@ local function build()
     connect(I.JumpRequest,function() if cfg.Jump and not cfg.Fly then local _,h=living(); if h then h:ChangeState(Enum.HumanoidStateType.Jumping) end end end)
     local function section(tab,name) return tab:CreateSection({Name=name}) end
     local home=W:CreateTab({Name='Home',Icon='home'})
-    local overview=section(home,'ECLIPSE OBSIDIAN | V2')
+    local overview=section(home,'ECLIPSE OBSIDIAN | V2.1')
     display(overview,'profile','Profile',me.DisplayName..' | @'..me.Name)
     display(overview,'performance','Performance','Waiting for FPS')
     display(overview,'health','Status','Waiting for character')
@@ -581,7 +590,8 @@ local function build()
     for _,kind in ipairs({'Player','Monster','Disaster'}) do local k=kind; v:CreateColorPicker({Name=k..' Color',Default=colors[k],Callback=function(value) colors[k]=value; clearMarkers() end}) end
     local words=W:CreateTab({Name='Auto Word',Icon='text'})
     local w=section(words,'Word controller')
-    toggle(w,'AutoWord','Automatic Words','Only known words and explicit turns; no purchase buttons')
+    toggle(w,'AutoWord','Automatic Words | Offensive','Cycles normal disaster words on your turn; no premium commands or purchases')
+    display(w,'wordPool','Offensive words',table.concat(attackWords,', '))
     display(w,'word','Status','Off'); display(w,'wordScan','Game controls','Not scanned')
     button(w,'Scan Game Interface',function() scanGameUI(); show('wordScan',wordState.scan); print('[SH] '..wordState.scan) end)
     local settings=W:CreateTab({Name='Settings',Icon='settings'})
@@ -628,7 +638,7 @@ local function build()
     local elapsed,frames=0,0
     connect(R.RenderStepped,function(dt) elapsed=elapsed+dt; frames=frames+1; if elapsed>=1 then show('performance',string.format('%d FPS | %s',math.floor(frames/elapsed+0.5),I.TouchEnabled and 'Touch' or 'Keyboard / mouse')); elapsed,frames=0,0 end end)
     if W.Gui then connect(W.Gui.Destroying,function() stop(false) end) end
-    notify('SCRIPT HUB','Survive Your Ideas V2 loaded')
+    notify('SCRIPT HUB','Survive Your Ideas V2.1 loaded')
 end
 local ok,err=xpcall(build,function(e) return tostring(e) end)
 if not ok then
